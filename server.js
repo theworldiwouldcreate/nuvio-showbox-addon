@@ -15,7 +15,57 @@ function decodeConfig(str) {
   }
 }
 
-// 1. Web UI Page to generate new addon links anytime
+function parseStreamMeta(raw, fallbackTitle, label) {
+  const filename = raw.title || fallbackTitle || 'Stream';
+  const quality = raw.quality && raw.quality !== 'Unknown' ? raw.quality : 'HD';
+  const size = raw.size && raw.size !== 'Unknown' ? raw.size : null;
+
+  const upper = filename.toUpperCase();
+  const tags = [quality];
+
+  // Source / Rip type
+  if (upper.includes('WEB-DL') || upper.includes('WEBDL')) tags.push('WEB-DL');
+  else if (upper.includes('WEBRIP')) tags.push('WEBRip');
+  else if (upper.includes('BLURAY') || upper.includes('BDRIP')) tags.push('BluRay');
+  else if (upper.includes('HDRIP')) tags.push('HDRip');
+
+  // Video codec
+  if (upper.includes('H265') || upper.includes('X265') || upper.includes('HEVC')) tags.push('HEVC');
+  else if (upper.includes('H264') || upper.includes('X264') || upper.includes('AVC')) tags.push('H.264');
+  else if (upper.includes('AV1')) tags.push('AV1');
+
+  // Container format
+  const extMatch = filename.match(/\.(mkv|mp4|avi|m3u8)$/i);
+  if (extMatch) tags.push(extMatch[1].toUpperCase());
+
+  // Audio / Language hints
+  const langs = [];
+  if (upper.includes('HINDI')) langs.push('Hindi');
+  if (upper.includes('TELUGU')) langs.push('Telugu');
+  if (upper.includes('TAMIL')) langs.push('Tamil');
+  if (upper.includes('ENGLISH') || upper.includes('.ENG.')) langs.push('English');
+  if (upper.includes('DUAL')) langs.push('Dual Audio');
+  if (upper.includes('MULTI')) langs.push('Multi Audio');
+
+  const sourceTag = label ? `ShowBox (${label})` : 'ShowBox';
+  const headerName = `🎬 ShowBox • ${quality}`;
+
+  const lines = [
+    `🍿 ${filename}`,
+    `🎞️ ${tags.join(' • ')}`,
+    `🚀 Source: ${sourceTag}`
+  ];
+
+  if (size) lines.push(`💾 ${size}`);
+  if (langs.length > 0) lines.push(`🎧 Audio: ${langs.join(', ')}`);
+
+  return {
+    name: headerName,
+    title: lines.join('\n')
+  };
+}
+
+// 1. Web UI Page with password-masked cookie field
 app.get(['/', '/configure'], (req, res) => {
   res.setHeader('Content-Type', 'text/html');
   res.send(`<!DOCTYPE html>
@@ -31,11 +81,15 @@ app.get(['/', '/configure'], (req, res) => {
     p { color: #a1a1aa; font-size: 0.9rem; margin: 0 0 20px; }
     label { display: block; font-size: 0.85rem; margin-bottom: 6px; color: #d4d4d8; }
     input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid #32323e; background: #101014; color: #fff; margin-bottom: 16px; font-size: 0.95rem; }
-    button { width: 100%; padding: 12px; border: none; border-radius: 8px; background: #e11d48; color: #fff; font-weight: 600; font-size: 0.95rem; cursor: pointer; }
-    button:hover { background: #be123c; }
+    .token-wrap { position: relative; margin-bottom: 16px; }
+    .token-wrap input { margin-bottom: 0; padding-right: 64px; }
+    .toggle-vis { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: #27272a; color: #d4d4d8; border: none; border-radius: 6px; padding: 5px 9px; font-size: 0.75rem; cursor: pointer; width: auto; }
+    .toggle-vis:hover { background: #3f3f46; }
+    button.primary { width: 100%; padding: 12px; border: none; border-radius: 8px; background: #e11d48; color: #fff; font-weight: 600; font-size: 0.95rem; cursor: pointer; }
+    button.primary:hover { background: #be123c; }
     .out { margin-top: 20px; display: none; }
     .url-box { background: #101014; border: 1px solid #32323e; padding: 10px; border-radius: 8px; word-break: break-all; font-family: monospace; font-size: 0.8rem; color: #4ade80; margin-bottom: 10px; }
-    .copy-btn { background: #27272a; }
+    .copy-btn { width: 100%; padding: 12px; border: none; border-radius: 8px; background: #27272a; color: #fff; font-weight: 600; font-size: 0.95rem; cursor: pointer; }
     .copy-btn:hover { background: #3f3f46; }
   </style>
 </head>
@@ -45,12 +99,15 @@ app.get(['/', '/configure'], (req, res) => {
     <p>Paste a FebBox <b>ui</b> cookie to generate a standalone manifest URL. Reload anytime to generate another.</p>
     
     <label for="label">Addon Name / Label (optional)</label>
-    <input id="label" type="text" placeholder="e.g. MATT or RUVI" />
+    <input id="label" type="text" placeholder="e.g. MATT or RUVI" autocomplete="off" />
 
     <label for="token">FebBox UI Cookie</label>
-    <input id="token" type="text" placeholder="eyJ0eXAi..." />
+    <div class="token-wrap">
+      <input id="token" type="password" placeholder="••••••••••••••••" autocomplete="off" />
+      <button type="button" class="toggle-vis" onclick="toggleVis()" id="visBtn">Show</button>
+    </div>
 
-    <button onclick="generate()">Generate Addon Link</button>
+    <button class="primary" onclick="generate()">Generate Addon Link</button>
 
     <div class="out" id="output">
       <label>Your Manifest URL (paste into Nuvio Addons / Stremio / AIOStreams):</label>
@@ -60,6 +117,17 @@ app.get(['/', '/configure'], (req, res) => {
   </div>
 
   <script>
+    function toggleVis() {
+      const inp = document.getElementById('token');
+      const btn = document.getElementById('visBtn');
+      if (inp.type === 'password') {
+        inp.type = 'text';
+        btn.textContent = 'Hide';
+      } else {
+        inp.type = 'password';
+        btn.textContent = 'Show';
+      }
+    }
     function toBase64Url(str) {
       return btoa(unescape(encodeURIComponent(str)))
         .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
@@ -140,14 +208,17 @@ app.get('/:config/stream/:type/:id.json', async (req, res) => {
     );
     global.__REQ_UI_TOKEN__ = null;
 
-    const streams = (rawStreams || []).map((s) => ({
-      name: s.name || `ShowBox${cfg.n ? ` (${cfg.n})` : ''}`,
-      title: s.title || s.description || 'Stream',
-      url: s.url,
-      behaviorHints: s.headers
-        ? { notWebReady: true, proxyHeaders: { request: s.headers } }
-        : undefined
-    }));
+    const streams = (rawStreams || []).map((s) => {
+      const formatted = parseStreamMeta(s, 'Stream', cfg.n);
+      return {
+        name: formatted.name,
+        title: formatted.title,
+        url: s.url,
+        behaviorHints: s.headers
+          ? { notWebReady: true, proxyHeaders: { request: s.headers } }
+          : undefined
+      };
+    });
 
     res.json({ streams });
   } catch (err) {
